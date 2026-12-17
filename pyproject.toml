@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "file-integrity-checker"
-version = "1.0.0"
+version = "2.0.0"
 description = "A SHA-256 and HMAC-backed file integrity monitoring CLI"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -25,7 +25,11 @@ classifiers = [
   "Programming Language :: Python :: 3.14",
   "Topic :: Security",
 ]
-dependencies = []
+# Watchdog 7.x requires Python 3.11+. Keep Python 3.10 support with 6.x.
+dependencies = [
+  "watchdog>=6.0.0,<7; python_version < '3.11'",
+  "watchdog>=7.1.1; python_version >= '3.11'",
+]
 
 [project.scripts]
 integrity-check = "integrity_checker.cli:main"

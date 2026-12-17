@@ -12,13 +12,15 @@ from .core import IntegrityError, IntegrityStore
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="integrity-check",
-        description="Detect changes to files using SHA-256 hashes and an HMAC-protected baseline.",
+        description="Detect file changes using SHA-256 hashes, an HMAC-protected baseline, and filesystem monitoring.",
         epilog=(
             "Examples:\n"
             "  integrity-check init /var/log\n"
             "  integrity-check check /var/log/syslog\n"
             "  integrity-check check /var/log\n"
             "  integrity-check update /var/log/syslog\n"
+            "  integrity-check watch /var/log\n"
+            "  integrity-check watch /var/log/syslog --debounce 0.75\n"
             "  integrity-check --state-dir /var/lib/integrity-checker init /var/log"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -37,6 +39,26 @@ def build_parser() -> argparse.ArgumentParser:
     ):
         sub = subparsers.add_parser(command, help=help_text)
         sub.add_argument("path", type=Path, help="a single file or directory to process")
+
+    watch = subparsers.add_parser("watch", help="monitor a file or directory for changes in near real time")
+    watch.add_argument("path", type=Path, help="a baseline-covered file or directory to monitor")
+    watch.add_argument(
+        "--debounce",
+        type=float,
+        default=0.75,
+        metavar="SECONDS",
+        help="quiet period before hashing after an event (default: 0.75 seconds)",
+    )
+    watch.add_argument(
+        "--json",
+        action="store_true",
+        help="emit newline-delimited JSON reports for log processing",
+    )
+    watch.add_argument(
+        "--polling",
+        action="store_true",
+        help="use polling observer for network or filesystems without native events",
+    )
     return parser
 
 
@@ -97,6 +119,19 @@ def main(argv: list[str] | None = None) -> int:
             noun = "file" if kind == "file" else "file(s)"
             print(f"Hash updated successfully. ({count} {noun} added or refreshed in the baseline)")
             return 0
+
+        if args.command == "watch":
+            if not 0 <= args.debounce <= 60:
+                parser.error("--debounce must be between 0 and 60 seconds")
+            from .monitor import run_watch
+
+            return run_watch(
+                store,
+                args.path,
+                debounce_seconds=args.debounce,
+                json_output=args.json,
+                polling=args.polling,
+            )
 
         parser.error("Unknown command")
     except IntegrityError as exc:

@@ -39,4 +39,5 @@ jobs:
       - name: Verify CLI entry points
         run: |
           integrity-check --help
+          integrity-check watch --help
           python -m integrity_checker --help

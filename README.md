@@ -10,13 +10,17 @@ A Python command-line tool that monitors files (including application and system
 - Authenticates the baseline with HMAC-SHA-256 so an edited baseline is rejected rather than trusted.
 - Reports modified, missing, newly added, and unchanged files.
 - Supports manual re-initialization and selective baseline updates.
+- Monitors files and directories in near real time with native filesystem events.
+- Debounces event bursts before hashing, helping avoid reads during active writes.
+- Detects create, modify, delete, and move/rename events, including common log rotation patterns.
+- Supports JSON Lines event output and a polling backend for network filesystems.
 - Uses atomic writes and restrictive state-file permissions on POSIX systems.
-- Uses only the Python standard library at runtime.
 
 ## Requirements
 
 - Python 3.10 or later
 - Read access to the log files being monitored
+- Watchdog (installed automatically with the project)
 
 ## Install
 
@@ -122,6 +126,45 @@ py -m integrity_checker init "C:\AppLogs"
 py -m integrity_checker check "C:\AppLogs"
 ```
 
+### Monitor changes in near real time (Version 2)
+
+The `watch` command keeps a process running and listens for filesystem events. It requires the target to be covered by an existing baseline; initialize it first. It performs an initial integrity scan, then checks affected paths after filesystem events settle.
+
+Monitor a directory recursively:
+
+```bash
+integrity-check watch /var/log
+```
+
+Monitor a single log file:
+
+```bash
+integrity-check watch /var/log/auth.log
+```
+
+On Windows:
+
+```powershell
+integrity-check watch "C:\AppLogs"
+integrity-check watch "C:\AppLogs\application.log" --debounce 1.0
+```
+
+The default debounce is 0.75 seconds. Increase it for applications that write large bursts or decrease it for quieter logs. The watcher reports modified, added, missing, and newly moved files. A rename/rotation is represented as a missing old path plus an added new path; it is not automatically treated as approved.
+
+For machine-readable newline-delimited JSON:
+
+```bash
+integrity-check watch /var/log --json
+```
+
+For network shares or filesystems where native notifications are unavailable or unreliable, use the polling backend:
+
+```bash
+integrity-check watch /mnt/shared-logs --polling
+```
+
+Press `Ctrl+C` to stop monitoring. The watcher does not automatically approve or update the baseline. Investigate an alert, then use `integrity-check update PATH` only after confirming that the change is authorized.
+
 ### Choose a state directory
 
 By default, the tool uses a per-user application state directory:
@@ -153,7 +196,7 @@ The HMAC key is stored separately from the monitored logs, and the state directo
 
 This is a useful local integrity-monitoring utility, but a locally stored key is not a complete defense against an attacker who has administrator/root access or full control of the same user account. Such an attacker may be able to replace both the baseline and its key. For stronger production protection, store the HMAC key in an OS key store, hardware security module, or secret manager, and replicate signed audit events/baselines to a remote append-only or immutable system with separate credentials.
 
-The tool detects content changes between checks; it does not record every intermediate write. A file changed and restored before a check may not be detected. It does not replace centralized logging, access control, backups, or a real-time filesystem monitoring service.
+The `check` command detects content changes when invoked. The `watch` command uses operating-system filesystem notifications through Watchdog and checks affected files after a debounce period; notification queues can overflow, network filesystems may not reliably emit native events, and an event may be missed by the underlying OS. Run periodic full `check` scans as a reconciliation control, especially for high-assurance environments. The watcher does not record every intermediate write, and a file changed and restored before it is hashed may not be detected. It does not replace centralized logging, access control, backups, or a remote immutable audit system.
 
 Directories are scanned recursively for all regular files, not only files with a `.log` extension. Symbolic links are skipped. The tool hashes file contents; metadata such as timestamps is stored for reference but is not used as the integrity decision.
 
@@ -204,12 +247,16 @@ file-integrity-checker/
 │   ├── __init__.py
 │   ├── __main__.py
 │   ├── cli.py
-│   └── core.py
-├── tests/test_integrity_checker.py
+│   ├── core.py
+│   └── monitor.py
+├── tests/
+│   ├── test_integrity_checker.py
+│   └── test_monitor.py
 ├── .editorconfig
 ├── .gitattributes
 ├── .gitignore
 ├── CHANGELOG.md
+├── CHECKPOINTS_V2.md
 ├── CONTRIBUTING.md
 ├── LICENSE
 ├── PROJECT_STATUS.md

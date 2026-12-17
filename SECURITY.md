@@ -13,3 +13,7 @@ Include the affected version, impact, reproduction steps, and any relevant mitig
 ## Security design notes
 
 The baseline is authenticated with HMAC-SHA-256. The HMAC key is stored locally in the configured state directory. This protects against accidental or isolated baseline edits, but it does not protect against an attacker who can replace both the baseline and its key or fully control the same user account. Stronger deployments should keep keys and immutable copies of baseline/audit data outside the monitored host.
+
+## Real-time monitoring limitations
+
+The `watch` command depends on filesystem notifications from the operating system. Events can be lost during queue overflow, missed on some network/removable filesystems, or coalesced during bursts. Use periodic full `check` scans as a reconciliation step. The watcher does not send remote alerts or store an independent immutable audit record in this release.

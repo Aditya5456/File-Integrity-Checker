@@ -35,6 +35,8 @@ secrets/
 integrity-state/
 state/
 baseline.json
+events.jsonl
+events.jsonl.head
 
 # Local logs and temporary files
 logs/

@@ -21,6 +21,8 @@ def build_parser() -> argparse.ArgumentParser:
             "  integrity-check update /var/log/syslog\n"
             "  integrity-check watch /var/log\n"
             "  integrity-check watch /var/log/syslog --debounce 0.75\n"
+            "  integrity-check watch /var/log --rescan-interval 300\n"
+            "  integrity-check audit verify\n"
             "  integrity-check --state-dir /var/lib/integrity-checker init /var/log"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -59,6 +61,17 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="use polling observer for network or filesystems without native events",
     )
+    watch.add_argument(
+        "--rescan-interval",
+        type=float,
+        default=300.0,
+        metavar="SECONDS",
+        help="run a full reconciliation scan every N seconds; use 0 to disable (default: 300)",
+    )
+
+    audit = subparsers.add_parser("audit", help="verify the authenticated monitoring audit history")
+    audit_subparsers = audit.add_subparsers(dest="audit_command", required=True)
+    audit_subparsers.add_parser("verify", help="verify the local HMAC-chained audit history")
     return parser
 
 
@@ -123,6 +136,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "watch":
             if not 0 <= args.debounce <= 60:
                 parser.error("--debounce must be between 0 and 60 seconds")
+            if not 0 <= args.rescan_interval <= 86400:
+                parser.error("--rescan-interval must be between 0 and 86400 seconds")
             from .monitor import run_watch
 
             return run_watch(
@@ -131,10 +146,23 @@ def main(argv: list[str] | None = None) -> int:
                 debounce_seconds=args.debounce,
                 json_output=args.json,
                 polling=args.polling,
+                rescan_interval=args.rescan_interval,
             )
+
+        if args.command == "audit" and args.audit_command == "verify":
+            from .audit import AuditLog
+
+            audit_log = AuditLog(store.state_dir / "events.jsonl", store._ensure_key(create=False))
+            count = audit_log.verify()
+            print(f"Audit history verified successfully. ({count} event(s))")
+            print(f"Audit log: {audit_log.path}")
+            return 0
 
         parser.error("Unknown command")
     except IntegrityError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+    except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:

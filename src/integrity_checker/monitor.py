@@ -194,6 +194,24 @@ class IntegrityWatchHandler(FileSystemEventHandler):
         self.on_report(report)
 
 
+
+
+def build_reconciliation_report(store: IntegrityStore, target: Path) -> WatchReport:
+    """Run a full reconciliation scan and return only discrepancies."""
+    try:
+        results, errors = store.check(target)
+        discrepancies = [result for result in results if result.status != "UNMODIFIED"]
+    except IntegrityError as exc:
+        discrepancies, errors = [], [str(exc)]
+    return WatchReport(
+        timestamp=utc_now(),
+        path=os.fspath(target),
+        events=("scheduled-reconciliation",),
+        results=tuple(discrepancies),
+        errors=tuple(errors),
+    )
+
+
 def emit_watch_report(report: WatchReport, *, json_output: bool = False) -> None:
     """Print one report in human-readable or JSON Lines format."""
     if json_output:
@@ -240,6 +258,7 @@ def run_watch(
     debounce_seconds: float = 0.75,
     json_output: bool = False,
     polling: bool = False,
+    rescan_interval: float = 300.0,
 ) -> int:
     """Watch a baseline-covered file/directory until interrupted."""
     try:
@@ -260,13 +279,50 @@ def run_watch(
     if not (normalized.is_file() or normalized.is_dir()):
         raise IntegrityError(f"'{normalized}' is not a regular file or directory.")
 
+    if rescan_interval < 0 or rescan_interval > 86400:
+        raise IntegrityError("Reconciliation interval must be between 0 and 86400 seconds.")
+
     # Validate the baseline before starting the observer. The initial full scan
     # is repeated after the observer starts to close the startup race window.
     store.check(normalized)
+
+    from .audit import AuditLog
+    from .notifications import WebhookNotifier
+
+    audit = AuditLog(store.state_dir / "events.jsonl", store._ensure_key(create=False))
+    def report_notifier_error(message: str) -> None:
+        print(f"WEBHOOK WARNING: {message}", file=__import__("sys").stderr, flush=True)
+
+    try:
+        notifier = WebhookNotifier.from_environment(on_error=report_notifier_error)
+    except ValueError as exc:
+        raise IntegrityError(f"Invalid webhook configuration: {exc}") from exc
+
+    def handle_report(report: WatchReport) -> None:
+        event_payload = {
+            "timestamp": report.timestamp,
+            "path": report.path,
+            "events": list(report.events),
+            "results": [
+                {"path": result.path, "status": result.status, "detail": result.detail}
+                for result in report.results
+            ],
+            "errors": list(report.errors),
+        }
+        try:
+            audit.append(event_payload)
+        except IntegrityError as exc:
+            message = f"AUDIT ERROR: {exc}"
+            print(message, file=__import__("sys").stderr, flush=True)
+        emit_watch_report(report, json_output=json_output)
+        suspicious = any(result.status != "UNMODIFIED" for result in report.results) or bool(report.errors)
+        if notifier is not None and suspicious:
+            notifier.notify({"type": "file_integrity_alert", "version": "3.0.0", **event_payload})
+
     handler = IntegrityWatchHandler(
         store,
         normalized,
-        lambda report: emit_watch_report(report, json_output=json_output),
+        handle_report,
         debounce_seconds=debounce_seconds,
     )
     observer = Observer()
@@ -281,31 +337,41 @@ def run_watch(
         observer.start()
     except (OSError, RuntimeError) as exc:
         handler.close(flush_pending=False)
+        if notifier is not None:
+            notifier.close()
         raise IntegrityError(f"Cannot start filesystem monitoring for '{normalized}': {exc}") from exc
 
     try:
         initial_results, initial_errors = store.check(normalized)
-        emit_watch_report(
+        handle_report(
             WatchReport(
                 timestamp=utc_now(),
                 path=os.fspath(normalized),
                 events=("initial-scan",),
                 results=tuple(initial_results),
                 errors=tuple(initial_errors),
-            ),
-            json_output=json_output,
+            )
         )
+        rescan_text = "disabled" if rescan_interval == 0 else f"every {rescan_interval:g}s"
+        webhook_text = "enabled" if notifier is not None else "disabled (set FIC_WEBHOOK_URL to enable)"
         print(
-            f"Monitoring {normalized} (debounce: {debounce_seconds:g}s). Press Ctrl+C to stop.",
+            f"Monitoring {normalized} (debounce: {debounce_seconds:g}s, reconciliation: {rescan_text}, "
+            f"webhook: {webhook_text}). Press Ctrl+C to stop.",
             flush=True,
         )
         handler.activate()
+        next_rescan = time.monotonic() + rescan_interval if rescan_interval > 0 else None
         while observer.is_alive():
             time.sleep(0.5)
+            if next_rescan is not None and time.monotonic() >= next_rescan:
+                handle_report(build_reconciliation_report(store, normalized))
+                next_rescan = time.monotonic() + rescan_interval
     except KeyboardInterrupt:
         print("\nMonitoring stopped.", flush=True)
     finally:
         observer.stop()
         observer.join(timeout=5)
         handler.close(flush_pending=True)
+        if notifier is not None:
+            notifier.close()
     return 0

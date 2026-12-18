@@ -2,6 +2,22 @@
 
 Notable changes to File Integrity Checker are documented here.
 
+## [3.0.0] - 2026-12-17
+
+### Added
+- HMAC-chained JSON Lines audit history for monitoring reports.
+- Authenticated audit-head anchor to detect audit-log edits, reordering, and truncation.
+- `integrity-check audit verify` command to verify the complete local audit history.
+- Scheduled full-scope reconciliation scans during `watch` (every 300 seconds by default; configurable or disableable).
+- Optional asynchronous JSON webhook alerts using `FIC_WEBHOOK_URL` and `FIC_WEBHOOK_TOKEN` environment variables.
+- Webhook retry behavior, queue bounds, HTTPS enforcement, and localhost-only HTTP support for development.
+- Unit tests for audit-chain integrity, audit truncation, webhook delivery, webhook transport policy, and reconciliation scans.
+
+### Changed
+- Updated package version to 3.0.0.
+- Monitoring reports are persisted to the protected state directory as audit events.
+- Webhook delivery runs outside the filesystem event callback so a slow endpoint does not block file checks.
+
 ## [2.0.0] - 2026-12-15
 
 ### Added

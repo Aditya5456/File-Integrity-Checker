@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "file-integrity-checker"
-version = "2.0.0"
-description = "A SHA-256 and HMAC-backed file integrity monitoring CLI"
+version = "3.0.0"
+description = "A SHA-256, HMAC-backed file integrity monitoring and audit CLI"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "File Integrity Checker contributors" }]
-keywords = ["file-integrity", "security", "sha256", "log-monitoring", "hmac"]
+keywords = ["file-integrity", "security", "sha256", "log-monitoring", "hmac", "audit-log", "webhook"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Environment :: Console",

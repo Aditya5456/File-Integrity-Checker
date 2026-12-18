@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from integrity_checker.core import IntegrityStore
-from integrity_checker.monitor import IntegrityWatchHandler, _same_or_child
+from integrity_checker.monitor import IntegrityWatchHandler, _same_or_child, build_reconciliation_report
 
 
 class FakeEvent:
@@ -96,6 +96,18 @@ class IntegrityWatchHandlerTests(unittest.TestCase):
         self.handler.on_any_event(FakeEvent("modified", self.logs, is_directory=True))
         self.handler.flush_pending()
         self.assertEqual(self.reports, [])
+
+    def test_reconciliation_report_includes_only_discrepancies(self):
+        self.log_a.write_text("tampered by polling scan\n", encoding="utf-8")
+        report = build_reconciliation_report(self.store, self.logs)
+        self.assertEqual(report.events, ("scheduled-reconciliation",))
+        self.assertEqual(len(report.results), 1)
+        self.assertEqual(report.results[0].status, "MODIFIED")
+
+    def test_clean_reconciliation_report_has_no_discrepancies(self):
+        report = build_reconciliation_report(self.store, self.logs)
+        self.assertEqual(report.results, ())
+        self.assertEqual(report.errors, ())
 
     def test_path_scope_helper_handles_filesystem_root(self):
         if os.name == "nt":
